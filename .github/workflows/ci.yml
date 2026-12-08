@@ -122,3 +122,4 @@ jobs:
         with:
           name: release-manifest-${{ steps.meta.outputs.version }}
           path: release.json
+
