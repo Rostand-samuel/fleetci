@@ -1,0 +1,8 @@
+{
+{% for host in groups['edge'] %}
+  "{{ host }}": {
+    "token": "{{ hostvars[host]['node_token'] }}",
+    "group": "{{ hostvars[host]['node_group'] }}"
+  }{{ "," if not loop.last else "" }}
+{% endfor %}
+}

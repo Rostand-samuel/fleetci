@@ -1,0 +1,7 @@
+*.key
+infra/ansible/files/cosign.pub
+!infra/ansible/files/cosign.pub.example
+results_raw.csv
+*.log
+__pycache__/
+.DS_Store

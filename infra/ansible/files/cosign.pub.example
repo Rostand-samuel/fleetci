@@ -1,0 +1,6 @@
+# Replace this placeholder with your generated cosign.pub:
+#   cosign generate-key-pair
+#   mv cosign.pub infra/ansible/files/cosign.pub
+-----BEGIN PUBLIC KEY-----
+REPLACE_WITH_YOUR_COSIGN_PUBLIC_KEY
+-----END PUBLIC KEY-----

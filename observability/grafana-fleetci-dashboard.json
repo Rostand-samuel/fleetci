@@ -1,0 +1,131 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "title": "FleetCI — Edge CI/CD & Canary Observability",
+  "timezone": "browser",
+  "refresh": "5s",
+  "schemaVersion": 39,
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Latence p50 / p95 / p99 durant rollout (Canary vs Fleet)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(edge_http_request_duration_seconds_bucket{group=\"canary\"}[30s])) by (le))",
+          "legendFormat": "Canary p99"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(edge_http_request_duration_seconds_bucket{group=\"canary\"}[30s])) by (le))",
+          "legendFormat": "Canary p95"
+        },
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(edge_http_request_duration_seconds_bucket{group=\"canary\"}[30s])) by (le))",
+          "legendFormat": "Canary p50"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(edge_http_request_duration_seconds_bucket{group=\"fleet\"}[30s])) by (le))",
+          "legendFormat": "Fleet p99"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Taux de succès HTTP (%) — Canary vs Fleet",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        {
+          "expr": "sum(rate(edge_http_requests_total{group=\"canary\",status=\"200\"}[30s])) / clamp_min(sum(rate(edge_http_requests_total{group=\"canary\"}[30s])), 0.001)",
+          "legendFormat": "Canary succès"
+        },
+        {
+          "expr": "sum(rate(edge_http_requests_total{group=\"fleet\",status=\"200\"}[30s])) / clamp_min(sum(rate(edge_http_requests_total{group=\"fleet\"}[30s])), 0.001)",
+          "legendFormat": "Fleet succès"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Indisponibilité / nœud au switch (dernière bascule)",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 } },
+      "targets": [
+        {
+          "expr": "fleetci_agent_switch_downtime_seconds",
+          "legendFormat": "{{node}} ({{group}})"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Octets téléchargés cumulés par nœud",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        {
+          "expr": "fleetci_agent_pull_bytes_total",
+          "legendFormat": "{{node}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Échecs vérification signature Cosign",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        {
+          "expr": "sum(fleetci_agent_signature_failures_total)",
+          "legendFormat": "Signatures rejetées"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Mémoire WSS Edge App (budget 80 MiB)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        {
+          "expr": "container_memory_working_set_bytes{name=~\"edge-app-.*\"}",
+          "legendFormat": "WSS {{node}} ({{group}})"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Version active par nœud & architecture (Réconciliation)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        {
+          "expr": "edge_app_info == 1",
+          "format": "table",
+          "instant": true
+        }
+      ]
+    }
+  ]
+}

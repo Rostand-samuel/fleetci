@@ -1,0 +1,39 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: "edge-app"
+    static_configs:
+{% for host in groups['edge'] %}
+      - targets: ["{{ hostvars[host]['ansible_host'] }}:80"]
+        labels:
+          node: "{{ host }}"
+          group: "{{ hostvars[host]['node_group'] }}"
+{% endfor %}
+
+  - job_name: "edge-agent"
+    static_configs:
+{% for host in groups['edge'] %}
+      - targets: ["{{ hostvars[host]['ansible_host'] }}:9105"]
+        labels:
+          node: "{{ host }}"
+          group: "{{ hostvars[host]['node_group'] }}"
+{% endfor %}
+
+  - job_name: "cadvisor"
+    static_configs:
+{% for host in groups['edge'] %}
+      - targets: ["{{ hostvars[host]['ansible_host'] }}:9101"]
+        labels:
+          node: "{{ host }}"
+          group: "{{ hostvars[host]['node_group'] }}"
+{% endfor %}
+
+  - job_name: "node-exporter"
+    static_configs:
+{% for host in groups['edge'] %}
+      - targets: ["{{ hostvars[host]['ansible_host'] }}:9100"]
+        labels:
+          node: "{{ host }}"
+          group: "{{ hostvars[host]['node_group'] }}"
+{% endfor %}

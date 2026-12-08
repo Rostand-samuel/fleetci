@@ -1,0 +1,207 @@
+---
+- name: Base packages & Docker on all nodes
+  hosts: all
+  become: true
+  tasks:
+    - name: Install base tools
+      apt:
+        name: [curl, jq, iproute2, python3, ca-certificates, gnupg]
+        state: present
+        update_cache: true
+
+    - name: Install Docker if missing
+      shell: |
+        if ! command -v docker >/dev/null 2>&1; then
+          curl -fsSL https://get.docker.com | sh
+        fi
+      args:
+        executable: /bin/bash
+
+    - name: Ensure Docker service is started
+      systemd:
+        name: docker
+        state: started
+        enabled: true
+
+- name: Provision Cloud Control Plane & Observability
+  hosts: cloud
+  become: true
+  tasks:
+    - name: Create directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /opt/fleetci/controller
+        - /opt/fleetci/observability
+        - /var/lib/fleetci-ctrl
+        - /etc/fleetci-ctrl
+
+    - name: Deploy per-node identity tokens for Control Plane
+      template:
+        src: templates/node_tokens.json.j2
+        dest: /etc/fleetci-ctrl/node_tokens.json
+        mode: "0600"
+
+    - name: Copy controller script
+      copy:
+        src: ../../deploy/controller/controller.py
+        dest: /opt/fleetci/controller/controller.py
+        mode: "0755"
+
+    - name: Generate Prometheus config from inventory
+      template:
+        src: templates/prometheus.yml.j2
+        dest: /opt/fleetci/observability/prometheus.yml
+
+    - name: Copy docker-compose for Prometheus & Grafana
+      copy:
+        src: files/cloud-observability-compose.yml
+        dest: /opt/fleetci/observability/docker-compose.yml
+
+    - name: Start Prometheus & Grafana
+      command: docker compose -f /opt/fleetci/observability/docker-compose.yml up -d
+
+    - name: Install systemd service for Canary controller
+      copy:
+        dest: /etc/systemd/system/fleetci-controller.service
+        content: |
+          [Unit]
+          Description=FleetCI Canary & State Controller
+          After=network.target
+          [Service]
+          Environment=CTRL_NODE_TOKENS_FILE=/etc/fleetci-ctrl/node_tokens.json
+          ExecStart=/usr/bin/python3 /opt/fleetci/controller/controller.py serve
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start fleetci-controller
+      systemd:
+        name: fleetci-controller
+        daemon_reload: true
+        state: restarted
+        enabled: true
+
+- name: Provision Edge Nodes (Nginx, Cosign, Exporters, Edge Agent)
+  hosts: edge
+  become: true
+  tasks:
+    - name: Install Nginx
+      apt:
+        name: nginx
+        state: present
+
+    - name: Install Cosign binary
+      shell: |
+        if ! command -v cosign >/dev/null 2>&1; then
+          ARCH=$(dpkg --print-architecture)
+          curl -fsSL -o /usr/local/bin/cosign "https://github.com/sigstore/cosign/releases/latest/download/cosign-linux-${ARCH}"
+          chmod +x /usr/local/bin/cosign
+        fi
+      args:
+        executable: /bin/bash
+
+    - name: Enable QEMU binfmt for arm64 emulation if requested on x86_64
+      command: docker run --privileged --rm tonistiigi/binfmt --install arm64
+      when: docker_platform == "linux/arm64" and ansible_architecture == "x86_64"
+
+    - name: Create FleetCI directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/fleetci/secrets
+        - /opt/fleetci/agent
+        - /var/lib/fleetci
+
+    - name: Deploy Cosign public key
+      copy:
+        src: files/cosign.pub
+        dest: /etc/fleetci/cosign.pub
+        mode: "0644"
+
+    - name: Inject external runtime secret (never baked into images)
+      copy:
+        content: "{{ edge_api_secret }}"
+        dest: /etc/fleetci/secrets/api_key
+        mode: "0600"
+
+    - name: Inject per-node identity token (never baked into images)
+      copy:
+        content: "{{ node_token }}"
+        dest: /etc/fleetci/secrets/node_token
+        mode: "0600"
+
+    - name: Configure Nginx reverse proxy for zero-downtime blue/green switch
+      copy:
+        dest: /etc/nginx/conf.d/edge-upstream.conf
+        content: |
+          upstream edge_backend {
+              server 127.0.0.1:8081;
+          }
+
+    - name: Configure Nginx site on :80
+      copy:
+        dest: /etc/nginx/sites-available/default
+        content: |
+          server {
+              listen 80 default_server;
+              location / {
+                  proxy_pass http://edge_backend;
+                  proxy_next_upstream error timeout http_502;
+              }
+          }
+      notify: Reload nginx
+
+    - name: Start Node Exporter & cAdvisor containers
+      shell: |
+        docker rm -f node_exporter cadvisor >/dev/null 2>&1 || true
+        docker run -d --name node_exporter --restart unless-stopped --net=host --pid=host \
+          -v /:/host:ro,rslave quay.io/prometheus/node-exporter:latest --path.rootfs=/host
+        docker run -d --name cadvisor --restart unless-stopped \
+          -p 9101:8080 \
+          -v /:/rootfs:ro -v /var/run:/var/run:ro -v /sys:/sys:ro -v /var/lib/docker/:/var/lib/docker:ro \
+          gcr.io/cadvisor/cadvisor:v0.49.1
+      args:
+        executable: /bin/bash
+
+    - name: Copy edge-agent
+      copy:
+        src: ../../deploy/edge-agent/agent.py
+        dest: /opt/fleetci/agent/agent.py
+        mode: "0755"
+
+    - name: Configure systemd service for edge-agent
+      copy:
+        dest: /etc/systemd/system/fleetci-agent.service
+        content: |
+          [Unit]
+          Description=FleetCI Edge Reconciliation Agent
+          After=docker.service nginx.service
+          [Service]
+          Environment=CONTROL_URL={{ control_url }}
+          Environment=NODE_GROUP={{ node_group }}
+          Environment=NODE_NAME={{ inventory_hostname }}
+          Environment=NET_IFACE={{ net_iface }}
+          Environment=DOCKER_PLATFORM={{ docker_platform }}
+          Environment=NODE_TOKEN_FILE=/etc/fleetci/secrets/node_token
+          ExecStart=/usr/bin/python3 /opt/fleetci/agent/agent.py
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start fleetci-agent
+      systemd:
+        name: fleetci-agent
+        daemon_reload: true
+        state: restarted
+        enabled: true
+
+  handlers:
+    - name: Reload nginx
+      systemd:
+        name: nginx
+        state: reloaded
